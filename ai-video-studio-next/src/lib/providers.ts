@@ -2,11 +2,13 @@ import "server-only";
 import { execFile } from "node:child_process";
 import { access, constants } from "node:fs/promises";
 import { promisify } from "node:util";
+import { POLLINATIONS_IMAGE_BASE_URL, POLLINATIONS_TEXT_BASE_URL, pollinationsEnabled, pollinationsTextModel } from "./pollinations";
 
 const execFileAsync = promisify(execFile);
 
 export type ProviderStatus = {
-  id: "ollama" | "comfyui" | "speech" | "ffmpeg";
+  id: "ollama" | "pollinations-image" | "comfyui" | "speech" | "ffmpeg";
+  mode?: "server" | "free-api" | "browser" | "client";
   name: string;
   /** True only when the feature can actually be used, not merely configured. */
   configured: boolean;
@@ -60,6 +62,67 @@ async function fetchWithTimeout(url: string, init: RequestInit, timeoutMs: numbe
   }
 }
 
+
+async function pollinationsTextStatus(): Promise<ProviderStatus> {
+  const model = pollinationsTextModel();
+  const base: ProviderStatus = {
+    id: "ollama",
+    name: "Pollinations gratis · teks",
+    configured: false,
+    reachable: false,
+    endpointConfigured: true,
+    mode: "free-api",
+    detail: "Provider gratis tanpa key belum terjangkau.",
+    setup: "Default gratis tanpa server/kartu/key memakai Pollinations Classic. Batas anonim: satu permintaan teks pada satu waktu, jeda sekitar 45 detik, maks. 100 balasan/hari per IP, best-effort tanpa jaminan uptime. Atur POLLINATIONS_ENABLED=false untuk mematikan, atau konfigurasi Ollama/provider untuk menggantikannya.",
+  };
+  if (!pollinationsEnabled()) {
+    return { ...base, endpointConfigured: false, detail: "Pollinations dimatikan oleh POLLINATIONS_ENABLED=false.", setup: "Aktifkan kembali dengan POLLINATIONS_ENABLED=true, atau konfigurasi Ollama/provider server." };
+  }
+  try {
+    const response = await fetchWithTimeout(`${POLLINATIONS_TEXT_BASE_URL}/models`, { method: "GET" }, 5_000);
+    if (!response.ok) return { ...base, reachable: true, detail: `Pollinations menjawab HTTP ${response.status}; generasi mungkin terkena rate limit.`, setup: `${base.setup} Status katalog saat ini HTTP ${response.status}.` };
+    const payload = await response.json().catch(() => null) as unknown;
+    const names = Array.isArray(payload)
+      ? payload.flatMap((item) => typeof item === "string" ? [item] : item && typeof item === "object" ? [String((item as { name?: unknown }).name || ""), ...((Array.isArray((item as { aliases?: unknown }).aliases) ? (item as { aliases: unknown[] }).aliases.map(String) : []))] : [])
+      : [];
+    const available = names.length === 0 || names.some((name) => modelMatches(name, model));
+    return {
+      ...base,
+      reachable: true,
+      configured: available,
+      detail: available ? `Aktif terbatas: model ${model}, tanpa key, rate limit per IP.` : `Model ${model} tidak ada di katalog gratis saat ini.`,
+      setup: available ? base.setup : `Katalog Pollinations Classic berubah dan model ${model} tidak tersedia. Periksa POLLINATIONS_TEXT_MODEL atau konfigurasi Ollama/provider.`,
+    };
+  } catch {
+    return base;
+  }
+}
+
+async function pollinationsImageStatus(): Promise<ProviderStatus> {
+  const base: ProviderStatus = {
+    id: "pollinations-image",
+    name: "Pollinations gratis · gambar",
+    configured: false,
+    reachable: false,
+    endpointConfigured: true,
+    mode: "free-api",
+    detail: "Provider gambar gratis tanpa key belum terjangkau.",
+    setup: "Gambar referensi memakai Pollinations Classic tanpa key/server/kartu. Batas anonim: satu gambar pada satu waktu, jeda sekitar 45 detik, area maks. 768×768, JPEG dengan logo kecil Pollinations, hasil dapat di-cache publik oleh URL, best-effort. Ini bukan ComfyUI/video.",
+  };
+  if (!pollinationsEnabled()) return { ...base, endpointConfigured: false, detail: "Pollinations dimatikan oleh POLLINATIONS_ENABLED=false." };
+  try {
+    const response = await fetchWithTimeout(`${POLLINATIONS_IMAGE_BASE_URL}/models`, { method: "GET" }, 5_000);
+    return {
+      ...base,
+      reachable: response.ok,
+      configured: response.ok,
+      detail: response.ok ? "Aktif terbatas: gambar referensi tanpa key, rate limit per IP." : `Pollinations gambar menjawab HTTP ${response.status}.`,
+    };
+  } catch {
+    return base;
+  }
+}
+
 async function ollamaStatus(): Promise<ProviderStatus> {
   const { baseUrl, model, apiKey } = ollamaConfig();
   const base: ProviderStatus = {
@@ -70,7 +133,7 @@ async function ollamaStatus(): Promise<ProviderStatus> {
     endpointConfigured: Boolean(baseUrl && model),
     setup: "Jalankan Ollama di server/VPS yang sama, pull model kecil (mis. qwen2.5:1.5b), lalu atur OLLAMA_BASE_URL dan OLLAMA_MODEL di environment server. Jangan expose port Ollama langsung ke publik.",
   };
-  if (!baseUrl || !model) return base;
+  if (!baseUrl || !model) return pollinationsTextStatus();
   try {
     const response = await fetchWithTimeout(`${baseUrl}/api/tags`, {
       method: "GET",
@@ -163,12 +226,19 @@ async function speechStatus(): Promise<ProviderStatus> {
     fileUsable(config.piperModel, constants.R_OK),
   ]);
   if (binOk && modelOk) {
-    return { ...base, configured: true, reachable: true, detail: "Piper lokal dan model suara ditemukan.", setup: "TTS Piper lokal aktif. Audio dibuat server-side dan dapat disimpan sebagai aset proyek." };
+    return { ...base, configured: true, reachable: true, mode: "server", detail: "Piper lokal dan model suara ditemukan.", setup: "TTS Piper lokal aktif. Audio dibuat server-side dan dapat disimpan sebagai aset proyek." };
   }
   if (config.piperBin || config.piperModel) {
     return { ...base, detail: "Path Piper/model belum valid.", setup: "PIPER_BIN harus file executable dan PIPER_MODEL harus file model .onnx yang dapat dibaca server. Periksa path di environment server." };
   }
-  if (!config.baseUrl || !config.model) return base;
+  if (!config.baseUrl || !config.model) {
+    return {
+      ...base,
+      mode: "browser",
+      detail: "Browser TTS aktif untuk pratinjau; tidak menghasilkan file audio server.",
+      setup: "Tidak ditemukan endpoint TTS gratis tanpa key yang terdokumentasi dan realistis untuk Bahasa Indonesia, jadi aplikasi memakai speechSynthesis browser (suara bergantung perangkat/browser). Untuk file audio yang dapat disimpan, aktifkan Piper lokal atau endpoint TTS server.",
+    };
+  }
   try {
     const response = await fetchWithTimeout(`${config.baseUrl}/v1/models`, {
       method: "GET",
@@ -179,6 +249,7 @@ async function speechStatus(): Promise<ProviderStatus> {
       ...base,
       reachable,
       configured: response.ok,
+      mode: "server",
       detail: response.ok ? `Endpoint TTS menjawab dan model ${config.model} dikonfigurasi.` : `Endpoint TTS menjawab HTTP ${response.status}.`,
       setup: response.ok
         ? "TTS server aktif melalui endpoint kompatibel OpenAI. API key hanya dibaca di server."
@@ -224,11 +295,11 @@ async function ffmpegStatus(): Promise<ProviderStatus> {
     endpointConfigured: Boolean(config.workerUrl),
     setup: "Render MP4 lokal aktif bila binary FFmpeg tersedia di server (Docker/VPS). Di hosting serverless gratis, gunakan FFMPEG_WORKER_URL ke worker terpisah.",
   };
-  if (!config.enabled) return { ...base, detail: "Render dinonaktifkan oleh FFMPEG_RENDER_ENABLED=false.", setup: "Aktifkan kembali dengan FFMPEG_RENDER_ENABLED=true pada server yang memiliki FFmpeg." };
+  if (!config.enabled) return { ...base, mode: "client", detail: "Render browser aktif; FFmpeg server dinonaktifkan.", setup: "Render client-side memakai Canvas + MediaRecorder di browser (MP4 bila browser mendukung, selain itu WebM), tanpa server/kartu. Ini bukan FFmpeg: kualitas/format bergantung browser, render berjalan realtime, dan audio proyek belum dicampur otomatis. Aktifkan FFmpeg server/worker untuk MP4 server-side." };
   if (await localFfmpegAvailable()) {
-    return { ...base, configured: true, reachable: true, detail: "Binary FFmpeg lokal ditemukan.", setup: "Render MP4 lokal aktif untuk slideshow scene/aset, subtitle teks, dan audio proyek. Batas durasi/ukuran diterapkan server." };
+    return { ...base, configured: true, reachable: true, mode: "server", detail: "Binary FFmpeg lokal ditemukan.", setup: "Render MP4 lokal aktif untuk slideshow scene/aset, subtitle teks, dan audio proyek. Batas durasi/ukuran diterapkan server." };
   }
-  if (!config.workerUrl) return { ...base, detail: "Binary FFmpeg lokal tidak ditemukan.", setup: "Pasang FFmpeg di image/server aplikasi, atau atur FFMPEG_WORKER_URL dan FFMPEG_WORKER_TOKEN ke worker render terpisah." };
+  if (!config.workerUrl) return { ...base, mode: "client", detail: "Render browser aktif; FFmpeg server tidak ditemukan.", setup: "Render client-side memakai Canvas + MediaRecorder di browser (MP4 bila browser mendukung, selain itu WebM), tanpa server/kartu. Ini bukan FFmpeg: kualitas/format bergantung browser, render berjalan realtime, dan audio proyek belum dicampur otomatis. Pasang FFmpeg/worker untuk MP4 server-side." };
   try {
     const response = await fetchWithTimeout(`${config.workerUrl}/health`, {
       method: "GET",
@@ -238,6 +309,7 @@ async function ffmpegStatus(): Promise<ProviderStatus> {
       ...base,
       reachable: response.ok,
       configured: response.ok,
+      mode: "server",
       detail: response.ok ? "Worker FFmpeg menjawab /health." : `Worker menjawab HTTP ${response.status}.`,
       setup: response.ok ? "Render MP4 melalui worker FFmpeg eksternal aktif." : "FFMPEG_WORKER_URL terkonfigurasi tetapi /health gagal. Periksa worker dan token server.",
     };
@@ -247,7 +319,7 @@ async function ffmpegStatus(): Promise<ProviderStatus> {
 }
 
 export async function getProviderStatuses(): Promise<ProviderStatus[]> {
-  return Promise.all([ollamaStatus(), comfyStatus(), speechStatus(), ffmpegStatus()]);
+  return Promise.all([ollamaStatus(), pollinationsImageStatus(), comfyStatus(), speechStatus(), ffmpegStatus()]);
 }
 
 /** Tiny in-memory limiter for a single-instance deployment. */

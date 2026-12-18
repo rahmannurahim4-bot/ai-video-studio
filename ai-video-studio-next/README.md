@@ -38,6 +38,19 @@ Rahasia konfigurasi harus berada di environment server, tidak pada bundle/browse
 
 Database/OAuth Manus bersifat opsional untuk draft lokal. Untuk penyimpanan akun lintas perangkat, isi `DATABASE_URL` MySQL dan variabel Manus OAuth/JWT di environment server, lalu jalankan migrasi sesuai petunjuk di atas.
 
+
+## Default gratis tanpa server/kartu/key
+
+Tanpa Ollama/provider server, aplikasi memakai **Pollinations Classic**:
+
+- Story generation: `POST https://text.pollinations.ai/openai`, model `openai-fast`.
+- Gambar referensi: `https://image.pollinations.ai/prompt/{prompt}`, area maks. 768×768, JPEG berlogo kecil.
+- Batas anonim per IP: sekitar satu permintaan teks/gambar per 45 detik; teks maks. 100 balasan/hari; best-effort tanpa jaminan uptime. Prompt dikirim ke layanan eksternal hanya saat tombol generate ditekan.
+- Matikan dengan `POLLINATIONS_ENABLED=false`. Mengisi Ollama/provider menggantikan Pollinations untuk teks.
+- TTS default adalah `speechSynthesis` browser untuk pratinjau; tidak menghasilkan file audio. Piper/endpoint server tetap opsional untuk file TTS.
+- Render default client-side memakai Canvas + MediaRecorder (MP4 bila browser mendukung, selain itu WebM), berjalan realtime dan belum mencampur audio proyek otomatis. Ini bukan FFmpeg; FFmpeg server/worker tetap opsional.
+- ComfyUI tetap nonaktif tanpa GPU + workflow tervalidasi; Pollinations hanya gambar referensi, bukan video.
+
 ## Fitur yang berfungsi sekarang
 
 Draf proyek disimpan otomatis di localStorage browser; tersedia contoh proyek fantasi, pengelolaan dan duplikasi proyek, ekspor/impor JSON, edit sinopsis/naskah, CRUD karakter dan lingkungan, consistency locks, storyboard dengan urutan drag-and-drop, prompt compiler enam tipe dalam bahasa Inggris, upload referensi lokal, browser audio preview, TTS server bila Piper/endpoint aktif, multi-track timeline, render MP4 FFmpeg bila binary/worker aktif, transisi/caption, dan API proyek MySQL berbasis sesi Manus untuk penyimpanan akun.

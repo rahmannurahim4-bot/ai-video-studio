@@ -1,0 +1,13 @@
+# Render Blueprint (free tier). RAM free kecil: pertimbangkan model 0.5b.
+services:
+  - type: web
+    name: ai-video-studio-provider
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /health
+    envVars:
+      - key: PROVIDER_TOKEN
+        sync: false
+      - key: OLLAMA_MODEL
+        value: qwen2.5:0.5b

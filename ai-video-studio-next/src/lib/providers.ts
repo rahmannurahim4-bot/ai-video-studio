@@ -21,10 +21,26 @@ export function cleanBaseUrl(value: string | undefined): string {
   return (value || "").trim().replace(/\/+$/, "").replace(/\/v1$/, "");
 }
 
-export function ollamaConfig() {
+/** Separate provider server (provider-server/): one URL + token fronts
+ * Ollama, Piper TTS, FFmpeg render, and ComfyUI status for serverless hosts. */
+export function providerServerConfig() {
   return {
-    baseUrl: cleanBaseUrl(process.env.OLLAMA_BASE_URL),
-    model: (process.env.OLLAMA_MODEL || "").trim(),
+    baseUrl: cleanBaseUrl(process.env.PROVIDER_SERVER_URL),
+    token: (process.env.PROVIDER_TOKEN || "").trim(),
+  };
+}
+
+export function providerAuthHeaders(): Record<string, string> {
+  const { token } = providerServerConfig();
+  return token ? { Authorization: `Bearer ${token}` } : {};
+}
+
+export function ollamaConfig() {
+  const provider = providerServerConfig();
+  return {
+    baseUrl: cleanBaseUrl(process.env.OLLAMA_BASE_URL) || provider.baseUrl,
+    model: (process.env.OLLAMA_MODEL || (provider.baseUrl ? "qwen2.5:1.5b" : "")).trim(),
+    apiKey: (process.env.OLLAMA_API_KEY || provider.token).trim(),
     timeoutMs: Math.min(300_000, Math.max(5_000, Number(process.env.OLLAMA_TIMEOUT_MS) || 120_000)),
   };
 }
@@ -45,7 +61,7 @@ async function fetchWithTimeout(url: string, init: RequestInit, timeoutMs: numbe
 }
 
 async function ollamaStatus(): Promise<ProviderStatus> {
-  const { baseUrl, model } = ollamaConfig();
+  const { baseUrl, model, apiKey } = ollamaConfig();
   const base: ProviderStatus = {
     id: "ollama",
     name: "Ollama · teks",
@@ -56,7 +72,10 @@ async function ollamaStatus(): Promise<ProviderStatus> {
   };
   if (!baseUrl || !model) return base;
   try {
-    const response = await fetchWithTimeout(`${baseUrl}/api/tags`, { method: "GET" }, 4_000);
+    const response = await fetchWithTimeout(`${baseUrl}/api/tags`, {
+      method: "GET",
+      headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : undefined,
+    }, 4_000);
     if (!response.ok) return { ...base, reachable: true, detail: `Endpoint menjawab HTTP ${response.status}.`, setup: `Ollama terjangkau tetapi /api/tags menjawab HTTP ${response.status}. Periksa reverse proxy dan versi Ollama.` };
     const payload = (await response.json().catch(() => null)) as { models?: { name?: string; model?: string }[] } | null;
     const models = (payload?.models || []).map((item) => item.name || item.model || "").filter(Boolean);
@@ -76,7 +95,8 @@ async function ollamaStatus(): Promise<ProviderStatus> {
 }
 
 async function comfyStatus(): Promise<ProviderStatus> {
-  const baseUrl = cleanBaseUrl(process.env.COMFYUI_BASE_URL);
+  const provider = providerServerConfig();
+  const baseUrl = cleanBaseUrl(process.env.COMFYUI_BASE_URL) || (provider.baseUrl ? `${provider.baseUrl}/comfyui` : "");
   const workflowConfigured = Boolean(process.env.COMFYUI_WORKFLOW_PATH?.trim());
   const base: ProviderStatus = {
     id: "comfyui",
@@ -89,7 +109,10 @@ async function comfyStatus(): Promise<ProviderStatus> {
   };
   if (!baseUrl) return base;
   try {
-    const response = await fetchWithTimeout(`${baseUrl}/system_stats`, { method: "GET" }, 4_000);
+    const response = await fetchWithTimeout(`${baseUrl}/system_stats`, {
+      method: "GET",
+      headers: providerAuthHeaders(),
+    }, 4_000);
     return {
       ...base,
       reachable: response.ok,
@@ -104,13 +127,14 @@ async function comfyStatus(): Promise<ProviderStatus> {
 }
 
 export function speechConfig() {
+  const provider = providerServerConfig();
   return {
     piperBin: (process.env.PIPER_BIN || "").trim(),
     piperModel: (process.env.PIPER_MODEL || "").trim(),
-    baseUrl: cleanBaseUrl(process.env.TTS_BASE_URL),
-    model: (process.env.TTS_MODEL || "").trim(),
+    baseUrl: cleanBaseUrl(process.env.TTS_BASE_URL) || provider.baseUrl,
+    model: (process.env.TTS_MODEL || (provider.baseUrl ? "piper-id" : "")).trim(),
     voice: (process.env.TTS_VOICE || "alloy").trim(),
-    apiKey: (process.env.TTS_API_KEY || "").trim(),
+    apiKey: (process.env.TTS_API_KEY || provider.token).trim(),
   };
 }
 
@@ -166,11 +190,15 @@ async function speechStatus(): Promise<ProviderStatus> {
 }
 
 export function ffmpegConfig() {
+  const provider = providerServerConfig();
+  const workerUrl = cleanBaseUrl(process.env.FFMPEG_WORKER_URL) || provider.baseUrl;
   return {
     bin: (process.env.FFMPEG_BIN || "ffmpeg").trim(),
-    enabled: process.env.FFMPEG_RENDER_ENABLED !== "false",
-    workerUrl: cleanBaseUrl(process.env.FFMPEG_WORKER_URL),
-    workerToken: (process.env.FFMPEG_WORKER_TOKEN || "").trim(),
+    // A configured worker/provider can render even when local render is off
+    // (e.g. Vercel sets FFMPEG_RENDER_ENABLED=false but uses the provider).
+    enabled: process.env.FFMPEG_RENDER_ENABLED !== "false" || Boolean(workerUrl),
+    workerUrl,
+    workerToken: (process.env.FFMPEG_WORKER_TOKEN || provider.token).trim(),
     fontFile: (process.env.FFMPEG_FONT_FILE || "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf").trim(),
   };
 }

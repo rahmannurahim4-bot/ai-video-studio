@@ -47,3 +47,12 @@ Untuk menghapus draft lokal, hapus data situs browser. Gunakan ekspor JSON sebag
 ## Konfigurasi lingkungan
 
 Lihat `.env.example`. Nilai OAuth, token, URL database, dan endpoint private wajib disimpan di sisi server. PostgreSQL/Supabase dan FastAPI tidak termasuk deployment yang disetujui untuk proyek ini; lingkungan ini memakai MySQL managed dan API Next.js.
+
+## Provider server terpisah (untuk Vercel)
+
+Folder `provider-server/` berisi satu container Docker (Ollama model kecil +
+Piper TTS Indonesia + FFmpeg render + status ComfyUI) dengan auth
+`PROVIDER_TOKEN`, siap deploy gratis di Hugging Face Spaces/Render/Koyeb.
+Di aplikasi cukup atur `PROVIDER_SERVER_URL` dan `PROVIDER_TOKEN` yang sama;
+env provider spesifik tetap menang bila diisi. Panduan lengkap:
+`provider-server/README.md`.

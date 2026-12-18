@@ -1,0 +1,38 @@
+services:
+  app:
+    build: .
+    ports:
+      - "3000:3000"
+    environment:
+      OLLAMA_BASE_URL: http://ollama:11434
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5:1.5b}
+      OLLAMA_TIMEOUT_MS: "180000"
+      FFMPEG_BIN: ffmpeg
+      FFMPEG_RENDER_ENABLED: "true"
+      # Isi hanya bila provider benar-benar tersedia di jaringan server.
+      COMFYUI_BASE_URL: ${COMFYUI_BASE_URL:-}
+      COMFYUI_WORKFLOW_PATH: ${COMFYUI_WORKFLOW_PATH:-}
+      PIPER_BIN: ${PIPER_BIN:-}
+      PIPER_MODEL: ${PIPER_MODEL:-}
+      TTS_BASE_URL: ${TTS_BASE_URL:-}
+      TTS_MODEL: ${TTS_MODEL:-}
+      TTS_VOICE: ${TTS_VOICE:-alloy}
+      TTS_API_KEY: ${TTS_API_KEY:-}
+      DATABASE_URL: ${DATABASE_URL:-}
+      MANUS_PROJECT_ID: ${MANUS_PROJECT_ID:-}
+      MANUS_JWT_SECRET: ${MANUS_JWT_SECRET:-}
+      MANUS_OAUTH_PORTAL_URL: ${MANUS_OAUTH_PORTAL_URL:-}
+      MANUS_OAUTH_API_URL: ${MANUS_OAUTH_API_URL:-}
+    depends_on:
+      - ollama
+    restart: unless-stopped
+
+  ollama:
+    image: ollama/ollama:latest
+    # Port Ollama sengaja tidak dipublish ke publik; hanya app yang mengaksesnya.
+    volumes:
+      - ollama-models:/root/.ollama
+    restart: unless-stopped
+
+volumes:
+  ollama-models:
